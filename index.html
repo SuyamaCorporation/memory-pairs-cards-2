@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>神経衰弱・ペアカード</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .bg-pink-grad { background:
+    radial-gradient(circle at 30% 20%, rgba(244,114,182,0.35) 0%, transparent 55%),
+    radial-gradient(circle at 70% 80%, rgba(190,24,93,0.5) 0%, transparent 60%),
+    linear-gradient(140deg, #831843 0%, #500724 60%, #831843 100%); }
+  .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .card { perspective: 1000px; aspect-ratio: 1; cursor: pointer; }
+  .card-inner {
+    position: relative; width: 100%; height: 100%;
+    transition: transform .55s cubic-bezier(.4,1.4,.6,1);
+    transform-style: preserve-3d;
+  }
+  .card.flipped .card-inner { transform: rotateY(180deg); }
+  .card.matched .card-inner { transform: rotateY(180deg) scale(0.92); filter: brightness(1.15) drop-shadow(0 0 12px rgba(244,114,182,0.6)); }
+  .face {
+    position: absolute; inset: 0; backface-visibility: hidden;
+    border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 14px rgba(0,0,0,0.35);
+  }
+  .face-front {
+    background: linear-gradient(135deg, #db2777 0%, #be185d 100%);
+    color: #fff5f7;
+  }
+  .face-front::after {
+    content: ""; position: absolute; inset: 6px;
+    border: 2px dashed rgba(255,255,255,0.5); border-radius: 8px;
+  }
+  .face-back {
+    background: #fff7ed; transform: rotateY(180deg); font-size: clamp(20px, 5vw, 44px);
+  }
+  .matched .face-back { background: #fef3c7; }
+  .stat-box { background: rgba(0,0,0,0.3); }
+</style>
+</head>
+<body class="bg-pink-grad min-h-screen text-pink-50">
+<div class="max-w-3xl mx-auto p-5">
+  <header class="text-center mb-5">
+    <h1 class="text-4xl font-extrabold tracking-wide drop-shadow-[0_2px_8px_rgba(244,114,182,0.6)]">
+      神経衰弱
+    </h1>
+    <p class="text-pink-200 text-sm mt-1">同じ絵柄のペアをすべて見つけよう</p>
+  </header>
+
+  <section class="bg-pink-950/50 backdrop-blur rounded-2xl p-4 border border-pink-400/30 shadow-2xl mb-5">
+    <div class="flex flex-wrap gap-3 items-center justify-between text-sm">
+      <div class="flex gap-3">
+        <label class="flex items-center gap-2">
+          難易度
+          <select id="diff" aria-label="難易度を選ぶ" class="bg-pink-900 text-pink-50 rounded px-2 py-1 border border-pink-400/40">
+            <option value="4">4×4 (8 ペア)</option>
+            <option value="6">6×6 (18 ペア)</option>
+          </select>
+        </label>
+        <button id="newBtn" aria-label="新しいゲーム"
+          class="px-4 py-1 bg-pink-500 hover:bg-pink-400 rounded font-bold text-pink-50">
+          新ゲーム
+        </button>
+      </div>
+      <div class="flex gap-3" aria-live="polite">
+        <div class="stat-box px-3 py-1 rounded">時間 <b id="timer" class="text-amber-200">0.0s</b></div>
+        <div class="stat-box px-3 py-1 rounded">手数 <b id="moves" class="text-amber-200">0</b></div>
+        <div class="stat-box px-3 py-1 rounded">ペア <b id="pairs" class="text-amber-200">0</b> / <span id="totalPairs">8</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="boardWrap" class="bg-pink-950/40 backdrop-blur rounded-2xl p-4 border border-pink-400/30">
+    <div id="board" class="grid gap-3 grid-4" aria-live="polite" aria-label="カード盤面"></div>
+  </section>
+
+  <section class="mt-5 bg-pink-950/50 rounded-2xl p-4 border border-pink-400/30 text-sm flex justify-between flex-wrap gap-2">
+    <div>4×4 最短: <b id="best4" class="text-amber-300">--</b></div>
+    <div>6×6 最短: <b id="best6" class="text-amber-300">--</b></div>
+    <button id="resetBest" aria-label="記録をリセット"
+      class="text-xs px-3 py-1 bg-pink-800 hover:bg-pink-700 rounded border border-pink-400/40">記録をリセット</button>
+  </section>
+
+  <footer class="text-center text-pink-200/60 text-xs mt-8">
+    Memory Pairs Cards v1.0 — localStorage: memory-pairs-cards:bestTime
+  </footer>
+</div>
+
+<script>
+const KEY = "memory-pairs-cards:bestTime";
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const $ = id => document.getElementById(id);
+
+const SYMBOLS_8 = ["🍎","🍌","🍇","🥝","🍓","🍑","🥭","🍒"];
+const SYMBOLS_18 = ["🍎","🍌","🍇","🥝","🍓","🍑","🥭","🍒","🍉","🍊","🍍","🥥","🫐","🌶","🌽","🥕","🍋","🥑"];
+
+let size = 4;
+let cards = []; // {sym, matched, flipped}
+let flipQueue = [];
+let moves = 0, pairs = 0, totalPairs = 8;
+let startTime = 0, timerId = null, locked = false;
+
+function loadBest() {
+  try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch(e) { return {}; }
+}
+function saveBest(best) {
+  localStorage.setItem(KEY, JSON.stringify(best));
+}
+function fmt(ms) {
+  const s = (ms/1000).toFixed(1);
+  return `${s}s`;
+}
+function renderBest() {
+  const b = loadBest();
+  $("best4").textContent = b["4"] ? fmt(b["4"]) : "--";
+  $("best6").textContent = b["6"] ? fmt(b["6"]) : "--";
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function newGame() {
+  size = parseInt($("diff").value, 10);
+  totalPairs = (size === 4) ? 8 : 18;
+  const symbols = size === 4 ? SYMBOLS_8.slice() : SYMBOLS_18.slice();
+  const deck = shuffle([...symbols, ...symbols]);
+  cards = deck.map(s => ({ sym: s, matched: false, flipped: false }));
+  moves = 0; pairs = 0; locked = false; flipQueue = [];
+  $("moves").textContent = "0";
+  $("pairs").textContent = "0";
+  $("totalPairs").textContent = totalPairs;
+  $("timer").textContent = "0.0s";
+  clearInterval(timerId); timerId = null; startTime = 0;
+  const board = $("board");
+  board.className = "grid gap-3 " + (size === 4 ? "grid-4" : "grid-6");
+  board.innerHTML = "";
+  cards.forEach((c, idx) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.setAttribute("role","button");
+    card.setAttribute("tabindex","0");
+    card.setAttribute("aria-label", `カード${idx+1} 未公開`);
+    card.dataset.idx = idx;
+    card.innerHTML = `
+      <div class="card-inner">
+        <div class="face face-front" aria-hidden="true"></div>
+        <div class="face face-back">${escapeHtml(c.sym)}</div>
+      </div>`;
+    card.addEventListener("click", () => onCardClick(idx, card));
+    card.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onCardClick(idx, card); }
+    });
+    board.appendChild(card);
+  });
+}
+
+function startTimer() {
+  if (timerId) return;
+  startTime = Date.now();
+  timerId = setInterval(() => {
+    $("timer").textContent = fmt(Date.now() - startTime);
+  }, 100);
+}
+
+function onCardClick(idx, el) {
+  if (locked) return;
+  const c = cards[idx];
+  if (c.matched || c.flipped) return;
+  startTimer();
+  c.flipped = true;
+  el.classList.add("flipped");
+  el.setAttribute("aria-label", `カード${idx+1} 表 ${c.sym}`);
+  flipQueue.push({ idx, el });
+  if (flipQueue.length === 2) {
+    moves++;
+    $("moves").textContent = moves;
+    const [a, b] = flipQueue;
+    if (cards[a.idx].sym === cards[b.idx].sym) {
+      cards[a.idx].matched = true;
+      cards[b.idx].matched = true;
+      a.el.classList.add("matched");
+      b.el.classList.add("matched");
+      pairs++;
+      $("pairs").textContent = pairs;
+      flipQueue = [];
+      if (pairs === totalPairs) finish();
+    } else {
+      locked = true;
+      setTimeout(() => {
+        cards[a.idx].flipped = false;
+        cards[b.idx].flipped = false;
+        a.el.classList.remove("flipped");
+        b.el.classList.remove("flipped");
+        a.el.setAttribute("aria-label", `カード${a.idx+1} 未公開`);
+        b.el.setAttribute("aria-label", `カード${b.idx+1} 未公開`);
+        flipQueue = [];
+        locked = false;
+      }, 850);
+    }
+  }
+}
+
+function finish() {
+  clearInterval(timerId);
+  const ms = Date.now() - startTime;
+  const best = loadBest();
+  const key = String(size);
+  let isNew = false;
+  if (!best[key] || ms < best[key]) {
+    best[key] = ms;
+    saveBest(best);
+    isNew = true;
+  }
+  renderBest();
+  setTimeout(() => {
+    alert(`クリア! 時間 ${fmt(ms)} / 手数 ${moves}${isNew ? " （最短記録更新!）" : ""}`);
+  }, 250);
+}
+
+$("newBtn").addEventListener("click", newGame);
+$("diff").addEventListener("change", newGame);
+$("resetBest").addEventListener("click", () => {
+  if (confirm("最短記録をリセットしますか？")) {
+    localStorage.removeItem(KEY);
+    renderBest();
+  }
+});
+
+renderBest();
+newGame();
+</script>
+</body>
+</html>
